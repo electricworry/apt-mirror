@@ -835,6 +835,22 @@ sub need_update
     return 1;
 }
 
+sub check_and_clean_partial_download
+{
+    my $skel_filename   = shift;
+    my $size_on_server  = shift;
+
+    return unless -f $skel_filename;
+
+    my ( undef, undef, undef, undef, undef, undef, undef, $size ) = stat($skel_filename);
+
+    # If the file in skel_path has wrong size, remove it so wget can download it again
+    if ( $size && $size != $size_on_server )
+    {
+        unlink $skel_filename;
+    }
+}
+
 sub remove_spaces($)
 {
     my $hashref = shift;
@@ -894,6 +910,9 @@ sub process_index
             print FILES_MD5 $lines{"MD5sum:"} . "  " . remove_double_slashes( $path . "/" . $lines{"Filename:"} ) . "\n" if defined $lines{"MD5sum:"};
             print FILES_SHA1 $lines{"SHA1:"} . "  " . remove_double_slashes( $path . "/" . $lines{"Filename:"} ) . "\n" if defined $lines{"SHA1:"};
             print FILES_SHA256 $lines{"SHA256:"} . "  " . remove_double_slashes( $path . "/" . $lines{"Filename:"} ) . "\n" if defined $lines{"SHA256:"};
+            # Clean partial downloads in skel_path before checking if update is needed
+            my $skel_file = get_variable("skel_path") . "/" . remove_double_slashes( $path . "/" . $lines{"Filename:"} );
+            check_and_clean_partial_download( $skel_file, $lines{"Size:"} );
             if ( need_update( $mirror . "/" . $lines{"Filename:"}, $lines{"Size:"} ) )
             {
                 print FILES_NEW remove_double_slashes( $uri . "/" . $lines{"Filename:"} ) . "\n";
@@ -902,18 +921,24 @@ sub process_index
         }
         else
         {    # Sources index
-            foreach ( split( /\n/, $lines{"Files:"} ) )
+            if ( exists $lines{"Files:"} )
             {
-                next if $_ eq '';
-                my @file = split;
-                die("apt-mirror: invalid Sources format") if @file != 3;
-                $skipclean{ remove_double_slashes( $path . "/" . $lines{"Directory:"} . "/" . $file[2] ) } = 1;
-                print FILES_ALL remove_double_slashes( $path . "/" . $lines{"Directory:"} . "/" . $file[2] ) . "\n";
-                print FILES_MD5 $file[0] . "  " . remove_double_slashes( $path . "/" . $lines{"Directory:"} . "/" . $file[2] ) . "\n";
-                if ( need_update( $mirror . "/" . $lines{"Directory:"} . "/" . $file[2], $file[1] ) )
+                foreach ( split( /\n/, $lines{"Files:"} ) )
                 {
-                    print FILES_NEW remove_double_slashes( $uri . "/" . $lines{"Directory:"} . "/" . $file[2] ) . "\n";
-                    add_url_to_download( $uri . "/" . $lines{"Directory:"} . "/" . $file[2], $file[1] );
+                    next if $_ eq '';
+                    my @file = split;
+                    die("apt-mirror: invalid Sources format") if @file != 3;
+                    $skipclean{ remove_double_slashes( $path . "/" . $lines{"Directory:"} . "/" . $file[2] ) } = 1;
+                    print FILES_ALL remove_double_slashes( $path . "/" . $lines{"Directory:"} . "/" . $file[2] ) . "\n";
+                    print FILES_MD5 $file[0] . "  " . remove_double_slashes( $path . "/" . $lines{"Directory:"} . "/" . $file[2] ) . "\n";
+                    # Clean partial downloads in skel_path before checking if update is needed
+                    my $skel_file = get_variable("skel_path") . "/" . remove_double_slashes( $path . "/" . $lines{"Directory:"} . "/" . $file[2] );
+                    check_and_clean_partial_download( $skel_file, $file[1] );
+                    if ( need_update( $mirror . "/" . $lines{"Directory:"} . "/" . $file[2], $file[1] ) )
+                    {
+                        print FILES_NEW remove_double_slashes( $uri . "/" . $lines{"Directory:"} . "/" . $file[2] ) . "\n";
+                        add_url_to_download( $uri . "/" . $lines{"Directory:"} . "/" . $file[2], $file[1] );
+                    }
                 }
             }
         }
